@@ -356,6 +356,65 @@
     .pack-status-ok { color: var(--green); font-weight: 700; }
     .pack-status-warn { color: #b45309; font-weight: 700; }
     .pack-status-error { color: var(--red); font-weight: 700; }
+    .pack-status-info { color: var(--blue); font-weight: 700; }
+    .packing-exception-section {
+      margin: 0 0 14px;
+      padding: 14px;
+      border: 1px solid #fdba74;
+      border-radius: 8px;
+      background: #fff7ed;
+    }
+    .packing-exception-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .packing-exception-title { font-size: 14px; font-weight: 700; color: #9a3412; }
+    .packing-exception-count {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      color: #9a3412;
+      background: #ffedd5;
+      font-size: 12px;
+    }
+    .sort-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      color: inherit;
+      background: transparent;
+      font: inherit;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+    }
+    .sort-button:hover { color: var(--accent); }
+    .sort-button.sort-right { justify-content: flex-end; }
+    .sort-indicator { color: var(--accent); font-size: 11px; }
+    .international-shipping-section {
+      margin: 0 0 14px;
+      padding: 14px;
+      border: 1px solid #93c5fd;
+      border-radius: 8px;
+      background: #eff6ff;
+    }
+    .international-shipping-title { font-size: 14px; font-weight: 700; color: #1d4ed8; }
+    .international-shipping-count {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      color: #1d4ed8;
+      background: #dbeafe;
+      font-size: 12px;
+    }
   </style>
 </head>
 <body>
@@ -536,22 +595,32 @@
         </div>
 
         <div id="tabPacking" class="tab-pane">
+          <div id="internationalShippingSection" class="international-shipping-section" style="display: none;">
+            <div class="packing-exception-header">
+              <div>
+                <div class="international-shipping-title">國家／地區配送訂單<span id="internationalShippingCount" class="international-shipping-count"></span></div>
+                <div class="hint">此類訂單不套用國內 1～8 號紙箱判定；點選欄位名稱可切換由小到大／由大到小排序。</div>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table id="internationalShippingTable"></table>
+            </div>
+          </div>
+          <div id="packingExceptionSection" class="packing-exception-section" style="display: none;">
+            <div class="packing-exception-header">
+              <div>
+                <div class="packing-exception-title">優先處理：非完成紙箱判定<span id="packingExceptionCount" class="packing-exception-count"></span></div>
+                <div class="hint">點選欄位名稱可切換由小到大／由大到小排序。</div>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table id="packingExceptionTable"></table>
+            </div>
+          </div>
           <div id="packingAlert"></div>
-          <div class="pack-note">尺寸先以商品料號比對；料號未命中時依商品頁名稱與指定關鍵字判定。紙箱使用扣除厚度後的內尺寸，並依可用紙箱由小至大進行 3D 旋轉裝箱。</div>
+          <div class="pack-note">尺寸先以商品料號比對；料號未命中時依商品頁名稱與指定關鍵字判定。國家／地區配送會獨立列示，不套用國內紙箱；其餘配送方式依紙箱內尺寸由小至大進行 3D 旋轉裝箱。</div>
           <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>主單編號(B)</th>
-                  <th>配送通路</th>
-                  <th>紙箱號數</th>
-                  <th class="text-right">紙箱數</th>
-                  <th>判定狀態</th>
-                  <th>商品尺寸來源 / 待確認項目</th>
-                </tr>
-              </thead>
-              <tbody id="packingLogBody"></tbody>
-            </table>
+            <table id="packingMainTable"></table>
           </div>
         </div>
 
@@ -618,6 +687,12 @@
     let orderSheetName = '訂單報表';
     let rawOrderRows = [];       // 二維陣列 [headerRow, ...dataRows]
     let processedOrderRows = []; // 處理後二維陣列
+    let packingExceptionResults = [];
+    let packingExceptionSort = { key: 'status', direction: 'asc' };
+    let internationalPackingResults = [];
+    let internationalPackingSort = { key: 'orderNo', direction: 'asc' };
+    let domesticPackingTableResults = [];
+    let domesticPackingTableSort = { key: 'orderNo', direction: 'asc' };
 
     // =========================================================================
     // 2.1 商品尺寸與紙箱內尺寸（依「商品大小.JPG」、「紙箱大小.JPG」建檔）
@@ -888,7 +963,7 @@
       return String(val ?? '')
         .toLowerCase()
         .replace(/[\s\u3000]/g, '')
-        .replace(/[【】\[\]（）()，,。．、・:：;；'"|｜\-—_]/g, '');
+        .replace(/[【】\[\]（）()，,。．、・:：;；'"|｜\-—_?？]/g, '');
     }
 
     function formatDims(dims) {
@@ -937,6 +1012,18 @@
           source: '關鍵字 新年／春節／中秋禮盒（含紙袋）'
         };
       }
+
+      // 使用者已確認的特定咖啡豆品名／重量：優先於一般咖啡豆預設規則。
+      if (normalizedName.includes('哥倫比亞黑沃精選低咖啡因') && normalizedName.includes('磅')) {
+        return { dims: [12.5, 6, 20], source: '指定品名 哥倫比亞黑沃精選低咖啡因（半磅）' };
+      }
+      if (/224\s*[gＧ]/i.test(name)) {
+        return { dims: [12.5, 6, 20], source: '關鍵字 224g（半磅）' };
+      }
+      if (/454\s*[gＧ]/i.test(name)) {
+        return { dims: [13.5, 7.5, 2.5], source: '關鍵字 454g（一磅）' };
+      }
+
       const skuMatches = sku
         ? PRODUCT_SIZE_CATALOG.filter(item => item.sku === sku)
         : [];
@@ -989,6 +1076,9 @@
       }
       if (/(?:10|十)\s*入(?:\s*\/\s*盒)?/i.test(name)) {
         return { dims: [12, 10.5, 11.5], source: '關鍵字 10入／10入盒' };
+      }
+      if (/(?:浸泡包單入|濾掛單入|濾掛包單入)/.test(normalizedName)) {
+        return { dims: [10, 0.5, 12], source: '關鍵字 浸泡包／濾掛包單入' };
       }
 
       const isSingleDrip = /(?:10\s*[gＧ]|濾\s*掛)/i.test(name);
@@ -1550,6 +1640,7 @@
       const f = String(row[COL.F] ?? '').trim();
       const g = String(row[COL.G] ?? '').trim();
       const combined = `${f} ${g}`.toUpperCase();
+      if (f.includes('國家/地區配送')) return { key: 'international', label: '國家/地區配送' };
       if (f.includes('宅配')) return { key: 'home', label: '宅配' };
       if (combined.includes('7-11') || combined.includes('7-ELEVEN') || combined.includes('統一')) {
         return { key: 'cvs', label: '7-11' };
@@ -1585,6 +1676,21 @@
           statusClass: 'pack-status-error',
           detail: shipping.reason || '同一 TM 訂單的配送方式不一致，無法判定可用紙箱',
           isPending: true
+        };
+      }
+
+      // 國家／地區配送與國內宅配、超商使用不同物流規格，獨立列示且不套用 1～8 號紙箱。
+      if (shipping.key === 'international') {
+        return {
+          orderNo,
+          channel: shipping.label,
+          boxNo: '不套用',
+          boxCount: '',
+          status: '國家/地區配送',
+          statusClass: 'pack-status-info',
+          detail: '國家/地區配送訂單，不套用國內 1～8 號紙箱判定',
+          isInternational: true,
+          isPending: false
         };
       }
 
@@ -1951,6 +2057,12 @@
         orderSheetName = sheetName || '訂單報表';
         rawOrderRows = rows;
         processedOrderRows = [];
+        packingExceptionResults = [];
+        packingExceptionSort = { key: 'status', direction: 'asc' };
+        internationalPackingResults = [];
+        internationalPackingSort = { key: 'orderNo', direction: 'asc' };
+        domesticPackingTableResults = [];
+        domesticPackingTableSort = { key: 'orderNo', direction: 'asc' };
 
         statusEl.className = 'file-status ok';
         statusEl.textContent = `已載入「${file.name}」（${encoding}｜共 ${rows.length - 1} 筆訂單明細，${rows[0].length} 欄）`;
@@ -1970,6 +2082,12 @@
       orderFileName = '';
       rawOrderRows = [];
       processedOrderRows = [];
+      packingExceptionResults = [];
+      packingExceptionSort = { key: 'status', direction: 'asc' };
+      internationalPackingResults = [];
+      internationalPackingSort = { key: 'orderNo', direction: 'asc' };
+      domesticPackingTableResults = [];
+      domesticPackingTableSort = { key: 'orderNo', direction: 'asc' };
       document.getElementById('orderFileInput').value = '';
       document.getElementById('orderFileStatus').className = 'file-status';
       document.getElementById('orderFileStatus').textContent = '';
@@ -2414,9 +2532,12 @@
 
       // 程序四：以 B 欄 TM 主單為單位，依 Q 欄商品數量進行尺寸判定與 3D 裝箱。
       const packingCalculation = calculatePackingResults(step3Rows);
-      const multiBoxResults = packingCalculation.results.filter(item => item.isMultiBox);
-      const pendingPackingResults = packingCalculation.results.filter(item => item.isPending);
-      log(`[程序四] 紙箱判定完成：已分析 ${packingCalculation.results.length} 筆 TM 訂單；需多箱 ${multiBoxResults.length} 筆；待確認 ${pendingPackingResults.length} 筆。`);
+      const internationalPackingResults = packingCalculation.results.filter(item => item.isInternational);
+      const domesticPackingResults = packingCalculation.results.filter(item => !item.isInternational);
+      const multiBoxResults = domesticPackingResults.filter(item => item.isMultiBox);
+      const pendingPackingResults = domesticPackingResults.filter(item => item.isPending);
+      const nonCompletedPackingResults = domesticPackingResults.filter(item => item.status !== '完成');
+      log(`[程序四] 紙箱判定完成：已分析 ${packingCalculation.results.length} 筆 TM 訂單（國家/地區配送 ${internationalPackingResults.length} 筆獨立列示）；國內配送非完成 ${nonCompletedPackingResults.length} 筆（需多箱 ${multiBoxResults.length} 筆；待確認 ${pendingPackingResults.length} 筆）。`);
       multiBoxResults.forEach(item => {
         log(`[紙箱提醒] ${item.orderNo}：${item.boxNo} × ${item.boxCount} 箱。`);
       });
@@ -2436,8 +2557,11 @@
         finalTmCount: finalTmSet.size,
         finalShipStats,
         packingResults: packingCalculation.results,
+        internationalPackingResults,
+        domesticPackingResults,
         multiBoxResults,
         pendingPackingResults,
+        nonCompletedPackingResults,
         geishaLogs,
         expiryLogs,
         giftLogs,
@@ -2452,7 +2576,249 @@
     // =========================================================================
     // 8. 渲染統計卡片與明細頁籤
     // =========================================================================
+    const PACKING_EXCEPTION_STATUS_ORDER = {
+      '商品超尺寸': 0,
+      '商品尺寸待確認': 1,
+      '待確認配送方式': 2,
+      '人工覆核': 3,
+      '無可裝箱商品': 4,
+      '需使用多箱': 5,
+      '完成': 6
+    };
+
+    function comparePackingText(left, right) {
+      return String(left ?? '').localeCompare(String(right ?? ''), 'zh-Hant', {
+        numeric: true,
+        sensitivity: 'base'
+      });
+    }
+
+    function getPackingExceptionCartonNo(item) {
+      const match = String(item.boxNo ?? '').match(/\d+(?:\.\d+)?/);
+      return match ? Number(match[0]) : Number.POSITIVE_INFINITY;
+    }
+
+    function getPackingExceptionBoxCount(item) {
+      const count = Number(item.boxCount);
+      return Number.isFinite(count) ? count : Number.POSITIVE_INFINITY;
+    }
+
+    function comparePackingExceptions(left, right) {
+      const key = packingExceptionSort.key;
+      let comparison = 0;
+      if (key === 'status') {
+        const leftRank = PACKING_EXCEPTION_STATUS_ORDER[left.status] ?? 99;
+        const rightRank = PACKING_EXCEPTION_STATUS_ORDER[right.status] ?? 99;
+        comparison = leftRank - rightRank || comparePackingText(left.status, right.status);
+      } else if (key === 'boxNo') {
+        comparison = getPackingExceptionCartonNo(left) - getPackingExceptionCartonNo(right);
+      } else if (key === 'boxCount') {
+        comparison = getPackingExceptionBoxCount(left) - getPackingExceptionBoxCount(right);
+      } else {
+        comparison = comparePackingText(left[key], right[key]);
+      }
+
+      if (comparison === 0) comparison = comparePackingText(left.orderNo, right.orderNo);
+      return packingExceptionSort.direction === 'asc' ? comparison : -comparison;
+    }
+
+    function getPackingExceptionSortIndicator(key) {
+      if (packingExceptionSort.key !== key) return '↕';
+      return packingExceptionSort.direction === 'asc' ? '▲' : '▼';
+    }
+
+    function createPackingExceptionSortHeader(key, label, rightAligned = false) {
+      const className = rightAligned ? 'sort-button sort-right' : 'sort-button';
+      return `<th${rightAligned ? ' class="text-right"' : ''}><button type="button" class="${className}" onclick="togglePackingExceptionSort('${key}')" title="點選切換排序方向">${label}<span class="sort-indicator">${getPackingExceptionSortIndicator(key)}</span></button></th>`;
+    }
+
+    function renderPackingExceptionList() {
+      const section = document.getElementById('packingExceptionSection');
+      const table = document.getElementById('packingExceptionTable');
+      const count = document.getElementById('packingExceptionCount');
+      if (packingExceptionResults.length === 0) {
+        section.style.display = 'none';
+        table.innerHTML = '';
+        count.textContent = '';
+        return;
+      }
+
+      const sortedResults = packingExceptionResults.slice().sort(comparePackingExceptions);
+      section.style.display = 'block';
+      count.textContent = `${sortedResults.length} 筆`;
+      table.innerHTML = `
+        <thead>
+          <tr>
+            ${createPackingExceptionSortHeader('status', '判定狀態')}
+            ${createPackingExceptionSortHeader('orderNo', '主單編號(B)')}
+            ${createPackingExceptionSortHeader('channel', '配送通路')}
+            ${createPackingExceptionSortHeader('boxNo', '紙箱號數')}
+            ${createPackingExceptionSortHeader('boxCount', '紙箱數', true)}
+            ${createPackingExceptionSortHeader('detail', '商品尺寸來源／待確認項目')}
+          </tr>
+        </thead>
+        <tbody>
+          ${sortedResults.map(item => `
+            <tr>
+              <td><span class="${item.statusClass}">${escapeHtml(item.status)}</span></td>
+              <td><code>${escapeHtml(item.orderNo)}</code></td>
+              <td>${escapeHtml(item.channel)}</td>
+              <td><strong>${escapeHtml(item.boxNo)}</strong></td>
+              <td class="text-right">${escapeHtml(item.boxCount === '' ? '—' : item.boxCount)}</td>
+              <td>${escapeHtml(item.detail)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      `;
+    }
+
+    function togglePackingExceptionSort(key) {
+      if (packingExceptionSort.key === key) {
+        packingExceptionSort.direction = packingExceptionSort.direction === 'asc' ? 'desc' : 'asc';
+      } else {
+        packingExceptionSort = { key, direction: 'asc' };
+      }
+      renderPackingExceptionList();
+    }
+
+    function getInternationalShippingSortIndicator(key) {
+      if (internationalPackingSort.key !== key) return '↕';
+      return internationalPackingSort.direction === 'asc' ? '▲' : '▼';
+    }
+
+    function createInternationalShippingSortHeader(key, label) {
+      return `<th><button type="button" class="sort-button" onclick="toggleInternationalShippingSort('${key}')" title="點選切換排序方向">${label}<span class="sort-indicator">${getInternationalShippingSortIndicator(key)}</span></button></th>`;
+    }
+
+    function compareInternationalShippingResults(left, right) {
+      const comparison = comparePackingText(left[internationalPackingSort.key], right[internationalPackingSort.key]) ||
+        comparePackingText(left.orderNo, right.orderNo);
+      return internationalPackingSort.direction === 'asc' ? comparison : -comparison;
+    }
+
+    function renderInternationalShippingList() {
+      const section = document.getElementById('internationalShippingSection');
+      const table = document.getElementById('internationalShippingTable');
+      const count = document.getElementById('internationalShippingCount');
+      if (internationalPackingResults.length === 0) {
+        section.style.display = 'none';
+        table.innerHTML = '';
+        count.textContent = '';
+        return;
+      }
+
+      const sortedResults = internationalPackingResults.slice().sort(compareInternationalShippingResults);
+      section.style.display = 'block';
+      count.textContent = `${sortedResults.length} 筆`;
+      table.innerHTML = `
+        <thead>
+          <tr>
+            ${createInternationalShippingSortHeader('orderNo', '主單編號(B)')}
+            ${createInternationalShippingSortHeader('channel', '配送通路')}
+            ${createInternationalShippingSortHeader('boxNo', '國內紙箱')}
+            ${createInternationalShippingSortHeader('status', '判定狀態')}
+            ${createInternationalShippingSortHeader('detail', '說明')}
+          </tr>
+        </thead>
+        <tbody>
+          ${sortedResults.map(item => `
+            <tr>
+              <td><code>${escapeHtml(item.orderNo)}</code></td>
+              <td>${escapeHtml(item.channel)}</td>
+              <td><strong>${escapeHtml(item.boxNo)}</strong></td>
+              <td><span class="${item.statusClass}">${escapeHtml(item.status)}</span></td>
+              <td>${escapeHtml(item.detail)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      `;
+    }
+
+    function toggleInternationalShippingSort(key) {
+      if (internationalPackingSort.key === key) {
+        internationalPackingSort.direction = internationalPackingSort.direction === 'asc' ? 'desc' : 'asc';
+      } else {
+        internationalPackingSort = { key, direction: 'asc' };
+      }
+      renderInternationalShippingList();
+    }
+
+    function getDomesticPackingTableSortIndicator(key) {
+      if (domesticPackingTableSort.key !== key) return '↕';
+      return domesticPackingTableSort.direction === 'asc' ? '▲' : '▼';
+    }
+
+    function createDomesticPackingTableSortHeader(key, label, rightAligned = false) {
+      const className = rightAligned ? 'sort-button sort-right' : 'sort-button';
+      return `<th${rightAligned ? ' class="text-right"' : ''}><button type="button" class="${className}" onclick="toggleDomesticPackingTableSort('${key}')" title="點選切換排序方向">${label}<span class="sort-indicator">${getDomesticPackingTableSortIndicator(key)}</span></button></th>`;
+    }
+
+    function compareDomesticPackingTableResults(left, right) {
+      const key = domesticPackingTableSort.key;
+      let comparison = 0;
+      if (key === 'status') {
+        const leftRank = PACKING_EXCEPTION_STATUS_ORDER[left.status] ?? 99;
+        const rightRank = PACKING_EXCEPTION_STATUS_ORDER[right.status] ?? 99;
+        comparison = leftRank - rightRank || comparePackingText(left.status, right.status);
+      } else if (key === 'boxNo') {
+        comparison = getPackingExceptionCartonNo(left) - getPackingExceptionCartonNo(right);
+      } else if (key === 'boxCount') {
+        comparison = getPackingExceptionBoxCount(left) - getPackingExceptionBoxCount(right);
+      } else {
+        comparison = comparePackingText(left[key], right[key]);
+      }
+
+      if (comparison === 0) comparison = comparePackingText(left.orderNo, right.orderNo);
+      return domesticPackingTableSort.direction === 'asc' ? comparison : -comparison;
+    }
+
+    function renderDomesticPackingTable() {
+      const table = document.getElementById('packingMainTable');
+      if (domesticPackingTableResults.length === 0) {
+        table.innerHTML = '<tbody><tr><td colspan="6" style="text-align:center;color:#6b7280;">本次無國內配送紙箱判定訂單</td></tr></tbody>';
+        return;
+      }
+
+      const sortedResults = domesticPackingTableResults.slice().sort(compareDomesticPackingTableResults);
+      table.innerHTML = `
+        <thead>
+          <tr>
+            ${createDomesticPackingTableSortHeader('orderNo', '主單編號(B)')}
+            ${createDomesticPackingTableSortHeader('channel', '配送通路')}
+            ${createDomesticPackingTableSortHeader('boxNo', '紙箱號數')}
+            ${createDomesticPackingTableSortHeader('boxCount', '紙箱數', true)}
+            ${createDomesticPackingTableSortHeader('status', '判定狀態')}
+            ${createDomesticPackingTableSortHeader('detail', '商品尺寸來源／待確認項目')}
+          </tr>
+        </thead>
+        <tbody>
+          ${sortedResults.map(item => `
+            <tr>
+              <td><code>${escapeHtml(item.orderNo)}</code></td>
+              <td>${escapeHtml(item.channel)}</td>
+              <td><strong>${escapeHtml(item.boxNo)}</strong></td>
+              <td class="text-right">${escapeHtml(item.boxCount === '' ? '—' : item.boxCount)}</td>
+              <td><span class="${item.statusClass}">${escapeHtml(item.status)}</span></td>
+              <td>${escapeHtml(item.detail)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      `;
+    }
+
+    function toggleDomesticPackingTableSort(key) {
+      if (domesticPackingTableSort.key === key) {
+        domesticPackingTableSort.direction = domesticPackingTableSort.direction === 'asc' ? 'desc' : 'asc';
+      } else {
+        domesticPackingTableSort = { key, direction: 'asc' };
+      }
+      renderDomesticPackingTable();
+    }
+
     function renderResults(res) {
+      const internationalResults = res.internationalPackingResults || res.packingResults.filter(item => item.isInternational);
+      const domesticResults = res.domesticPackingResults || res.packingResults.filter(item => !item.isInternational);
+      const nonCompletedPackingResults = res.nonCompletedPackingResults || domesticResults.filter(item => item.status !== '完成');
       document.getElementById('resultSection').style.display = 'block';
 
       document.getElementById('statsGrid').innerHTML = `
@@ -2488,8 +2854,8 @@
         </div>
         <div class="stat-box" style="background:#fff7ed; border-color:#fed7aa;">
           <div class="stat-label">紙箱判定</div>
-          <div class="stat-value" style="color:#b45309;">${res.packingResults.length - res.pendingPackingResults.length}</div>
-          <div class="stat-sub">需多箱 ${res.multiBoxResults.length} 筆｜待確認 ${res.pendingPackingResults.length} 筆</div>
+          <div class="stat-value" style="color:#b45309;">${domesticResults.length - res.pendingPackingResults.length}</div>
+          <div class="stat-sub">國家/地區配送 ${internationalResults.length} 筆獨立列示｜國內非完成 ${nonCompletedPackingResults.length} 筆｜需多箱 ${res.multiBoxResults.length} 筆｜待確認 ${res.pendingPackingResults.length} 筆</div>
         </div>
         <div class="stat-box" style="background:#ecfdf5; border-color:#a7f3d0;">
           <div class="stat-label">最終匯出明細筆數</div>
@@ -2550,6 +2916,14 @@
         `).join('');
       }
 
+      internationalPackingResults = internationalResults.slice();
+      internationalPackingSort = { key: 'orderNo', direction: 'asc' };
+      renderInternationalShippingList();
+
+      packingExceptionResults = nonCompletedPackingResults.slice();
+      packingExceptionSort = { key: 'status', direction: 'asc' };
+      renderPackingExceptionList();
+
       const packingAlert = document.getElementById('packingAlert');
       if (res.multiBoxResults.length > 0) {
         packingAlert.innerHTML = `<div class="pack-alert">需使用 2 箱以上：${res.multiBoxResults.map(item => `${escapeHtml(item.orderNo)}（${escapeHtml(item.boxNo)} × ${escapeHtml(item.boxCount)}）`).join('、')}</div>`;
@@ -2557,21 +2931,9 @@
         packingAlert.innerHTML = '';
       }
 
-      const packingBody = document.getElementById('packingLogBody');
-      if (res.packingResults.length === 0) {
-        packingBody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#6b7280;">本次無可判定的 TM 訂單</td></tr>';
-      } else {
-        packingBody.innerHTML = res.packingResults.map(item => `
-          <tr>
-            <td><code>${escapeHtml(item.orderNo)}</code></td>
-            <td>${escapeHtml(item.channel)}</td>
-            <td><strong>${escapeHtml(item.boxNo)}</strong></td>
-            <td class="text-right">${escapeHtml(item.boxCount === '' ? '—' : item.boxCount)}</td>
-            <td><span class="${item.statusClass}">${escapeHtml(item.status)}</span></td>
-            <td>${escapeHtml(item.detail)}</td>
-          </tr>
-        `).join('');
-      }
+      domesticPackingTableResults = domesticResults.slice();
+      domesticPackingTableSort = { key: 'orderNo', direction: 'asc' };
+      renderDomesticPackingTable();
 
       const previewCols = [
         COL.A, COL.B, COL.F, COL.N, COL.P, COL.Q, COL.W,
