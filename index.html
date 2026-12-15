@@ -336,15 +336,32 @@
     .text-red { color: var(--red); font-weight: 700; }
     .text-green { color: var(--green); font-weight: 700; }
     .text-blue { color: var(--blue); font-weight: 700; }
-    .text-amber { color: var(--accent); font-weight: 700; }
     .highlight-row td { background: #eff6ff; font-weight: 700; }
     .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .pack-alert {
+      margin: 0 0 14px;
+      padding: 10px 12px;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      color: #991b1b;
+      background: #fef2f2;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .pack-note {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .pack-status-ok { color: var(--green); font-weight: 700; }
+    .pack-status-warn { color: #b45309; font-weight: 700; }
+    .pack-status-error { color: var(--red); font-weight: 700; }
   </style>
 </head>
 <body>
   <header>
     <h1>91APP 訂單報表統整 &amp; 藝伎藏寶盒隨機出貨系統</h1>
-    <p>支援匯入所有 Excel 格式（.xlsx / .xls / .xlsm / .xlsb / .ods / Big5 &amp; UTF-8 .csv）｜即時庫存管理｜一鍵匯出 .xlsx</p>
+    <p>支援匯入所有 Excel 格式（.xlsx / .xls / .xlsm / .xlsb / .ods / Big5 &amp; UTF-8 .csv）｜即時庫存管理｜3D 紙箱判定｜一鍵匯出 .xlsx</p>
   </header>
 
   <div class="container">
@@ -455,6 +472,7 @@
           <button class="tab-btn active" onclick="switchTab('tabGeisha', this)">藝伎藏寶盒分貨明細</button>
           <button class="tab-btn" onclick="switchTab('tabExpiry', this)">效期備註更新明細</button>
           <button class="tab-btn" onclick="switchTab('tabGift', this)">活動贈品合併明細</button>
+          <button class="tab-btn" onclick="switchTab('tabPacking', this)">紙箱裝箱判斷</button>
           <button class="tab-btn" onclick="switchTab('tabPreview', this)">報表結果預覽 (前 100 筆)</button>
           <button class="tab-btn" onclick="switchTab('tabLog', this)">執行日誌</button>
         </div>
@@ -513,6 +531,26 @@
                 </tr>
               </thead>
               <tbody id="giftLogBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="tabPacking" class="tab-pane">
+          <div id="packingAlert"></div>
+          <div class="pack-note">尺寸先以商品料號比對；料號未命中時依商品頁名稱與指定關鍵字判定。紙箱使用扣除厚度後的內尺寸，並依可用紙箱由小至大進行 3D 旋轉裝箱。</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>主單編號(B)</th>
+                  <th>配送通路</th>
+                  <th>紙箱號數</th>
+                  <th class="text-right">紙箱數</th>
+                  <th>判定狀態</th>
+                  <th>商品尺寸來源 / 待確認項目</th>
+                </tr>
+              </thead>
+              <tbody id="packingLogBody"></tbody>
             </table>
           </div>
         </div>
@@ -582,6 +620,89 @@
     let processedOrderRows = []; // 處理後二維陣列
 
     // =========================================================================
+    // 2.1 商品尺寸與紙箱內尺寸（依「商品大小.JPG」、「紙箱大小.JPG」建檔）
+    // =========================================================================
+    // 同一料號 1040400001 在來源表內有兩種商品，會再以商品名稱消除歧義。
+    const PRODUCT_SIZE_CATALOG = [
+      { sku: '6080200015', dims: [12.5, 12.5, 13], name: '【HWC】雲朵拉咖啡壺600ML' },
+      { sku: '6070200017', dims: [33, 0.5, 31], name: '品牌禮盒提袋' },
+      { sku: '6070200014', dims: [29, 0.5, 30.5], name: '秘境禮盒提袋' },
+      { sku: '2060000020', dims: [27, 9.5, 35], name: '精選探險濾掛咖啡50入量販裝', aliases: ['精選探險濾掛咖啡50入量販袋'] },
+      { sku: '1040400001', dims: [11, 1, 11], name: '藝伎10週年紀念紙盒' },
+      { sku: '1040400001', dims: [6, 1.5, 6.5], name: '黑沃10週年光影禮箱', aliases: ['黑沃10週年光影燈箱'] },
+      { sku: '2040000134', dims: [12, 10.5, 11.5], name: '黑沃十週年藝伎藏寶盒' },
+      { sku: '2040400007', dims: [24, 10.5, 13], name: '馬卡龍系列濾掛咖啡綜合禮盒20入', aliases: ['馬卡龍系列浸泡咖啡綜合禮盒20入'] },
+      { sku: '2040400001', dims: [24, 10.5, 13], name: '馬卡龍系列濾掛咖啡綜合禮盒20入', aliases: ['馬卡龍系列浸泡咖啡綜合禮盒20入'] },
+      { sku: '2040000112', dims: [24, 10.5, 13], name: '世界甜點系列濾掛咖啡綜合禮盒20入' },
+      { sku: '2040000122', dims: [27.5, 7, 27.5], name: '黑沃特選風味禮盒綜合濾掛咖啡16入' },
+      { sku: '2040000127', dims: [27.5, 7, 27.5], name: '黑沃藝伎組合禮盒綜合濾掛咖啡16入' },
+      { sku: '2050000001', dims: [10, 16.5, 12], name: '黑科技咖啡膠囊液15條', aliases: ['黑科技咖啡極萃液15條'] },
+      { sku: '2050000002', dims: [25.5, 24, 10.5], name: '黑科技咖啡膠囊液24條', aliases: ['黑科技咖啡極萃液24條'] },
+      { sku: '2040200013', dims: [25.5, 24, 10.5], name: '精品系列濾掛咖啡綜合禮盒40入' },
+      { sku: '2040200015', dims: [25.5, 24, 10.5], name: '世界甜點系列濾掛咖啡綜合禮盒40入' },
+      { sku: '2040400009', dims: [25.5, 24, 10.5], name: '馬卡龍系列濾掛咖啡綜合禮盒40入' },
+      { sku: '2040300002', dims: [20, 16.5, 12], name: '第8號圓舞曲濾掛咖啡10g30入盒' },
+      { sku: '2040300001', dims: [20, 16.5, 12], name: '第5號協奏曲濾掛咖啡10g30入盒' },
+      { sku: '2040300003', dims: [20, 16.5, 12], name: '第11號交響曲濾掛咖啡10g30入盒' },
+      { sku: '2040100014', dims: [32, 30, 12], name: '2027年曆新春禮盒', aliases: ['2027年曆四季新春禮盒'] }
+    ];
+
+    // 已由實務裝箱確認的容量規則：宅配每滿指定數量，直接保留 1 個 6 號箱。
+    const SEASONAL_GIFT_CAPACITY_RULE = {
+      id: 'seasonal-gift-12',
+      label: '新年／春節／中秋禮盒',
+      cartonNo: 6,
+      capacity: 12
+    };
+
+    const MANUAL_CARTON_CAPACITY_RULES = [
+      {
+        id: 'gift-box-40', label: '40入綜合禮盒', cartonNo: 6, capacity: 12,
+        skus: ['2040200013', '2040200015', '2040400009'],
+        names: ['精品系列濾掛咖啡綜合禮盒40入', '世界甜點系列濾掛咖啡綜合禮盒40入', '馬卡龍系列濾掛咖啡綜合禮盒40入']
+      },
+      {
+        id: 'gift-box-20', label: '20入綜合禮盒', cartonNo: 6, capacity: 24,
+        skus: ['2040400007', '2040400001', '2040000112'],
+        names: ['馬卡龍系列浸泡咖啡綜合禮盒20入', '馬卡龍系列濾掛咖啡綜合禮盒20入', '世界甜點系列濾掛咖啡綜合禮盒20入']
+      },
+      {
+        id: 'gift-box-16', label: '16入綜合禮盒', cartonNo: 6, capacity: 12,
+        skus: ['2040000122', '2040000127'],
+        names: ['黑沃特選風味禮盒綜合濾掛咖啡16入', '黑沃藝伎組合禮盒綜合濾掛咖啡16入']
+      },
+      {
+        id: 'music-series-30', label: '30入音樂系列濾掛咖啡', cartonNo: 6, capacity: 18,
+        skus: ['2040300002', '2040300001', '2040300003'],
+        names: ['第8號圓舞曲濾掛咖啡10g30入盒', '第5號協奏曲濾掛咖啡10g30入盒', '第11號交響曲濾掛咖啡10g30入盒']
+      },
+      {
+        id: 'explorer-50', label: '精選探險濾掛咖啡50入量販袋', cartonNo: 6, capacity: 12,
+        skus: ['2060000020'],
+        names: ['精選探險濾掛咖啡50入量販袋', '精選探險濾掛咖啡50入量販裝']
+      }
+    ];
+
+    // inner 為「實際長寬高 - 兩側紙箱厚度」後的可用內尺寸（cm）。
+    const CARTON_CATALOG = [
+      { no: 1, outer: [25.7, 13, 20], thickness: 0.3, inner: [25.1, 12.4, 19.4], shipping: ['cvs', 'home'] },
+      { no: 2, outer: [37, 33.5, 18.5], thickness: 0.5, inner: [36, 32.5, 17.5], shipping: ['cvs', 'home'] },
+      { no: 3, outer: [45, 36.5, 26], thickness: 0.5, inner: [44, 35.5, 25], shipping: ['cvs', 'home'] },
+      { no: 4, outer: [35, 35, 30], thickness: 0.4, inner: [34.2, 34.2, 29.2], shipping: ['home'] },
+      { no: 6, outer: [51, 34.7, 53.7], thickness: 0.9, inner: [49.2, 32.9, 51.9], shipping: ['home'] },
+      { no: 7, outer: [55.7, 37, 32], thickness: 0.5, inner: [54.7, 36, 31], shipping: ['home'] },
+      { no: 8, outer: [32.5, 30, 16], thickness: 0.5, inner: [31.5, 29, 15], shipping: ['cvs', 'home'] }
+    ];
+
+    const PACKING_MAX_UNITS = 240;
+    const PACKING_EPSILON = 0.00001;
+    // 小型訂單使用深度回溯；中小型訂單則以多路徑束搜尋補強，避免貪婪排列漏掉交錯擺放。
+    const PACKING_BACKTRACK_MAX_UNITS = 12;
+    const PACKING_BACKTRACK_MAX_NODES = 1200;
+    const PACKING_BEAM_MAX_UNITS = 24;
+    const PACKING_BEAM_WIDTH = 60;
+
+    // =========================================================================
     // 3. 工具函式：字串處理、CSV / Excel 智慧讀取
     // =========================================================================
     function escapeHtml(str) {
@@ -612,12 +733,12 @@
       return String(val ?? '').trim().toUpperCase().startsWith('TM');
     }
 
-    // 排除 W 欄「已取消」與 F 欄「數位發送」後，依不重複 B 欄 TM 主單編號統計 宅配 / 7-11 / 全家 / 國家/地區配送 數量
+    // 排除 W 欄「已取消」與 F 欄「數位發送」後，依不重複 B 欄 TM 主單編號統計配送方式數量。
     function calcShippingStats(rows, startIndex = 0) {
       const homeSet = new Set();
+      const countryRegionSet = new Set();
       const cvs711Set = new Set();
       const cvsFamilySet = new Set();
-      const regionSet = new Set();
       const cvsOtherSet = new Set();
 
       for (let i = startIndex; i < rows.length; i++) {
@@ -630,8 +751,8 @@
         const mainOrderB = String(r[COL.B] ?? '').trim();
         if (!isTmOrderNo(mainOrderB)) continue;
 
-        if (f.includes('國家/地區配送') || f.includes('國家/地區')) {
-          regionSet.add(mainOrderB);
+        if (f.includes('國家/地區配送')) {
+          countryRegionSet.add(mainOrderB);
         } else if (f.includes('宅配')) {
           homeSet.add(mainOrderB);
         } else if (f.includes('超商')) {
@@ -649,9 +770,9 @@
 
       return {
         homeCount: homeSet.size,
+        countryRegionCount: countryRegionSet.size,
         cvs711Count: cvs711Set.size,
         cvsFamilyCount: cvsFamilySet.size,
-        regionCount: regionSet.size,
         cvsOtherCount: cvsOtherSet.size
       };
     }
@@ -758,6 +879,867 @@
       if (s === '') return null;
       const n = Number(s);
       return Number.isFinite(n) ? n : null;
+    }
+
+    // =========================================================================
+    // 3.1 商品尺寸判定與 3D 紙箱裝箱
+    // =========================================================================
+    function normalizeProductName(val) {
+      return String(val ?? '')
+        .toLowerCase()
+        .replace(/[\s\u3000]/g, '')
+        .replace(/[【】\[\]（）()，,。．、・:：;；'"|｜\-—_]/g, '');
+    }
+
+    function formatDims(dims) {
+      return `${dims[0]}x${dims[1]}x${dims[2]}cm`;
+    }
+
+    function sameDims(a, b) {
+      return a.length === b.length && a.every((v, idx) => Math.abs(v - b[idx]) < PACKING_EPSILON);
+    }
+
+    function catalogNameMatches(entry, normalizedName) {
+      if (!normalizedName) return false;
+      const labels = [entry.name, ...(entry.aliases || [])];
+      return labels.some(label => {
+        const normalizedLabel = normalizeProductName(label);
+        return normalizedLabel && normalizedName.includes(normalizedLabel);
+      });
+    }
+
+    // 回傳已確認可直接採用 6 號箱容量的商品規則；料號或指定品名任一命中即可。
+    function getManualCartonCapacityRule(rawSku, rawName, size) {
+      if (size?.seasonalGiftBundle) return SEASONAL_GIFT_CAPACITY_RULE;
+
+      const sku = cleanSku(rawSku);
+      const normalizedName = normalizeProductName(rawName);
+      return MANUAL_CARTON_CAPACITY_RULES.find(rule =>
+        rule.skus.includes(sku) || rule.names.some(name => normalizedName.includes(normalizeProductName(name)))
+      ) || null;
+    }
+
+    function resolveProductSize(rawSku, rawName) {
+      const sku = cleanSku(rawSku);
+      const name = String(rawName ?? '').trim();
+      const normalizedName = normalizeProductName(name);
+
+      // 新年／春節／中秋禮盒為「禮盒 + 紙袋」的組合；每購買 1 盒都各自加入一次裝箱。
+      // 此為包材規則，優先於商品料號尺寸表。
+      if (/(?:新年|春節|中秋)/.test(name) && name.includes('禮盒')) {
+        return {
+          dims: [27.5, 27.5, 7],
+          packParts: [
+            { dims: [27.5, 27.5, 7], label: '禮盒' },
+            { dims: [32, 29.5, 0.5], label: '紙袋' }
+          ],
+          seasonalGiftBundle: true,
+          source: '關鍵字 新年／春節／中秋禮盒（含紙袋）'
+        };
+      }
+      const skuMatches = sku
+        ? PRODUCT_SIZE_CATALOG.filter(item => item.sku === sku)
+        : [];
+      let ambiguousSkuMessage = '';
+
+      // 正常情況下，料號是最高優先。來源圖中的重複料號則以商品名稱消除歧義。
+      if (skuMatches.length === 1) {
+        return { dims: skuMatches[0].dims.slice(), source: `料號 ${sku}` };
+      }
+      if (skuMatches.length > 1) {
+        const byName = skuMatches.filter(item => catalogNameMatches(item, normalizedName));
+        if (byName.length === 1 || (byName.length > 1 && byName.every(item => sameDims(item.dims, byName[0].dims)))) {
+          return { dims: byName[0].dims.slice(), source: `料號＋商品名稱 ${sku}` };
+        }
+        // 仍讓下方的明確名稱關鍵字規則（例如藝伎風味杯墊）有機會處理，避免因來源表重複料號而漏判。
+        ambiguousSkuMessage = `料號 ${sku} 在尺寸表有不同尺寸，商品名稱無法辨識`;
+      }
+
+      // 料號未命中時，依商品頁名稱（含原圖商品名稱及必要別名）比對；取最長名稱避免短字串誤判。
+      const nameMatches = PRODUCT_SIZE_CATALOG
+        .filter(item => catalogNameMatches(item, normalizedName))
+        .sort((a, b) => {
+          const aLen = Math.max(...[a.name, ...(a.aliases || [])].map(x => normalizeProductName(x).length));
+          const bLen = Math.max(...[b.name, ...(b.aliases || [])].map(x => normalizeProductName(x).length));
+          return bLen - aLen;
+        });
+      if (nameMatches.length > 0) {
+        const selected = nameMatches[0];
+        return { dims: selected.dims.slice(), source: `商品名稱 ${selected.name}` };
+      }
+
+      // 使用者指定的名稱關鍵字規則。較具體的規則必須先於單一濾掛 / 10g 規則。
+      if (name.includes('藝伎風味杯墊')) {
+        return { dims: [11, 1, 11], source: '關鍵字 藝伎風味杯墊' };
+      }
+      if (name.includes('新年')) {
+        return { dims: [32, 30, 12], source: '關鍵字 新年' };
+      }
+      if (/(?:1\s*\/\s*2\s*磅|半\s*磅)/i.test(name)) {
+        return { dims: [12.5, 6, 20], source: '關鍵字 1/2磅／半磅' };
+      }
+      if (/(?:一\s*磅|1\s*磅)/i.test(name)) {
+        return { dims: [13.5, 7.5, 2.5], source: '關鍵字 一磅／1磅' };
+      }
+      if (/100\s*[gＧ]/i.test(name)) {
+        return { dims: [16, 5, 14], source: '關鍵字 100g' };
+      }
+      if (name.includes('咖啡豆')) {
+        return { dims: [13.5, 7.5, 2.5], source: '關鍵字 咖啡豆（預設一磅）' };
+      }
+      if (/(?:10|十)\s*入(?:\s*\/\s*盒)?/i.test(name)) {
+        return { dims: [12, 10.5, 11.5], source: '關鍵字 10入／10入盒' };
+      }
+
+      const isSingleDrip = /(?:10\s*[gＧ]|濾\s*掛)/i.test(name);
+      // 「乙入」等中文單入不視為 XX 入包裝，會落入單包濾掛規則。
+      const hasNumericPackCount = /(?:\d+|[一二三四五六七八九十]+)\s*(?:入(?:\s*\/\s*盒)?|盒)/i.test(name);
+      if (isSingleDrip && !hasNumericPackCount) {
+        return { dims: [10, 0.5, 12], source: '關鍵字 10g／單包濾掛' };
+      }
+
+      return { dims: null, source: ambiguousSkuMessage || '商品料號與商品名稱皆未命中尺寸規則' };
+    }
+
+    function parsePackingQty(rawQty) {
+      const qty = parseNum(rawQty);
+      if (qty === null || qty < 0 || Math.abs(qty - Math.round(qty)) > PACKING_EPSILON) return null;
+      return Math.round(qty);
+    }
+
+    function dimsVolume(dims) {
+      return dims[0] * dims[1] * dims[2];
+    }
+
+    function getOrientations(dims) {
+      const [a, b, c] = dims;
+      const permutations = [
+        [a, b, c], [a, c, b], [b, a, c],
+        [b, c, a], [c, a, b], [c, b, a]
+      ];
+      const seen = new Set();
+      return permutations.filter(p => {
+        const key = p.join('|');
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+
+    function dimsFitInBox(itemDims, boxDims) {
+      return getOrientations(itemDims).some(dims =>
+        dims.every((value, idx) => value <= boxDims[idx] + PACKING_EPSILON)
+      );
+    }
+
+    function rangesOverlap(startA, lengthA, startB, lengthB) {
+      return startA < startB + lengthB - PACKING_EPSILON &&
+        startA + lengthA > startB + PACKING_EPSILON;
+    }
+
+    function placementsOverlap(a, b) {
+      return rangesOverlap(a.x, a.dims[0], b.x, b.dims[0]) &&
+        rangesOverlap(a.y, a.dims[1], b.y, b.dims[1]) &&
+        rangesOverlap(a.z, a.dims[2], b.z, b.dims[2]);
+    }
+
+    function overlapLength(startA, lengthA, startB, lengthB) {
+      return Math.max(0, Math.min(startA + lengthA, startB + lengthB) - Math.max(startA, startB));
+    }
+
+    function getCandidatePoints(placements, boxDims) {
+      const points = new Map();
+      const add = (x, y, z) => {
+        if (x > boxDims[0] + PACKING_EPSILON || y > boxDims[1] + PACKING_EPSILON || z > boxDims[2] + PACKING_EPSILON) return;
+        const key = `${x.toFixed(5)}|${y.toFixed(5)}|${z.toFixed(5)}`;
+        if (!points.has(key)) points.set(key, { x, y, z });
+      };
+      add(0, 0, 0);
+      placements.forEach(p => {
+        const x = p.x + p.dims[0];
+        const y = p.y + p.dims[1];
+        const z = p.z + p.dims[2];
+        add(x, p.y, p.z);
+        add(p.x, y, p.z);
+        add(p.x, p.y, z);
+        add(x, y, p.z);
+        add(x, p.y, z);
+        add(p.x, y, z);
+        add(x, y, z);
+      });
+      // 大量單品時限制候選點數，避免瀏覽器在單一訂單上卡住。
+      return [...points.values()]
+        .sort((a, b) => a.z - b.z || a.y - b.y || a.x - b.x)
+        .slice(0, 650);
+    }
+
+    function isValidPlacement(point, dims, placements, boxDims) {
+      if (point.x + dims[0] > boxDims[0] + PACKING_EPSILON ||
+          point.y + dims[1] > boxDims[1] + PACKING_EPSILON ||
+          point.z + dims[2] > boxDims[2] + PACKING_EPSILON) {
+        return false;
+      }
+      const candidate = { x: point.x, y: point.y, z: point.z, dims };
+      return !placements.some(existing => placementsOverlap(candidate, existing));
+    }
+
+    function getContactScore(candidate, placements) {
+      let score = 0;
+      const [dx, dy, dz] = candidate.dims;
+      if (Math.abs(candidate.x) < PACKING_EPSILON) score += dy * dz;
+      if (Math.abs(candidate.y) < PACKING_EPSILON) score += dx * dz;
+      if (Math.abs(candidate.z) < PACKING_EPSILON) score += dx * dy;
+
+      placements.forEach(p => {
+        const [px, py, pz] = p.dims;
+        if (Math.abs(candidate.x - (p.x + px)) < PACKING_EPSILON || Math.abs(candidate.x + dx - p.x) < PACKING_EPSILON) {
+          score += overlapLength(candidate.y, dy, p.y, py) * overlapLength(candidate.z, dz, p.z, pz);
+        }
+        if (Math.abs(candidate.y - (p.y + py)) < PACKING_EPSILON || Math.abs(candidate.y + dy - p.y) < PACKING_EPSILON) {
+          score += overlapLength(candidate.x, dx, p.x, px) * overlapLength(candidate.z, dz, p.z, pz);
+        }
+        if (Math.abs(candidate.z - (p.z + pz)) < PACKING_EPSILON || Math.abs(candidate.z + dz - p.z) < PACKING_EPSILON) {
+          score += overlapLength(candidate.x, dx, p.x, px) * overlapLength(candidate.y, dy, p.y, py);
+        }
+      });
+      return score;
+    }
+
+    function makePlacementCandidate(item, point, dims, placements) {
+      const candidate = { item, x: point.x, y: point.y, z: point.z, dims };
+      const maxX = Math.max(point.x + dims[0], ...placements.map(p => p.x + p.dims[0]), 0);
+      const maxY = Math.max(point.y + dims[1], ...placements.map(p => p.y + p.dims[1]), 0);
+      const maxZ = Math.max(point.z + dims[2], ...placements.map(p => p.z + p.dims[2]), 0);
+      return {
+        ...candidate,
+        maxX,
+        maxY,
+        maxZ,
+        contact: getContactScore(candidate, placements)
+      };
+    }
+
+    function comparePlacementCandidates(a, b, mode = 'compact') {
+      const compareNumber = (left, right) => Math.abs(left - right) < PACKING_EPSILON ? 0 : (left < right ? -1 : 1);
+      let comparisons;
+      if (mode === 'contact') {
+        comparisons = [
+          [b.contact, a.contact], [a.maxZ, b.maxZ], [a.maxY, b.maxY], [a.maxX, b.maxX],
+          [a.z, b.z], [a.y, b.y], [a.x, b.x]
+        ];
+      } else if (mode === 'floor') {
+        comparisons = [
+          [a.z, b.z], [a.y, b.y], [a.x, b.x], [a.maxZ, b.maxZ],
+          [a.maxY, b.maxY], [a.maxX, b.maxX], [b.contact, a.contact]
+        ];
+      } else {
+        comparisons = [
+          [a.maxZ, b.maxZ], [a.maxY, b.maxY], [a.maxX, b.maxX],
+          [a.z, b.z], [a.y, b.y], [a.x, b.x], [b.contact, a.contact]
+        ];
+      }
+      for (const [left, right] of comparisons) {
+        const result = compareNumber(left, right);
+        if (result !== 0) return result;
+      }
+      return 0;
+    }
+
+    function findPlacementCandidates(item, placements, boxDims, mode) {
+      const candidates = [];
+      const points = getCandidatePoints(placements, boxDims);
+      const orientations = getOrientations(item.dims);
+      points.forEach(point => {
+        orientations.forEach(dims => {
+          if (isValidPlacement(point, dims, placements, boxDims)) {
+            candidates.push(makePlacementCandidate(item, point, dims, placements));
+          }
+        });
+      });
+      return candidates.sort((a, b) => comparePlacementCandidates(a, b, mode));
+    }
+
+    function sortPackingItems(items, orderType) {
+      const copy = items.slice();
+      const metrics = item => {
+        const sorted = item.dims.slice().sort((a, b) => b - a);
+        return {
+          volume: dimsVolume(item.dims),
+          longest: sorted[0],
+          middle: sorted[1],
+          footprint: sorted[0] * sorted[1]
+        };
+      };
+      return copy.sort((a, b) => {
+        const ma = metrics(a);
+        const mb = metrics(b);
+        if (orderType === 'longest') {
+          return mb.longest - ma.longest || mb.middle - ma.middle || mb.volume - ma.volume || a.id.localeCompare(b.id);
+        }
+        if (orderType === 'footprint') {
+          return mb.footprint - ma.footprint || mb.volume - ma.volume || mb.longest - ma.longest || a.id.localeCompare(b.id);
+        }
+        return mb.volume - ma.volume || mb.longest - ma.longest || mb.middle - ma.middle || a.id.localeCompare(b.id);
+      });
+    }
+
+    function tryGreedySingleBox(items, boxDims, orderType, mode) {
+      const placements = [];
+      for (const item of sortPackingItems(items, orderType)) {
+        const candidates = findPlacementCandidates(item, placements, boxDims, mode);
+        if (candidates.length === 0) return null;
+        placements.push(candidates[0]);
+      }
+      return placements;
+    }
+
+    function trySearchSingleBox(items, boxDims, orderType, maxNodes = PACKING_BACKTRACK_MAX_NODES) {
+      const ordered = sortPackingItems(items, orderType);
+      let visitedNodes = 0;
+      const search = (index, placements) => {
+        if (index >= ordered.length) return placements.slice();
+        if (visitedNodes++ >= maxNodes) return null;
+        const candidates = findPlacementCandidates(ordered[index], placements, boxDims, 'compact').slice(0, 22);
+        for (const candidate of candidates) {
+          placements.push(candidate);
+          const result = search(index + 1, placements);
+          if (result) return result;
+          placements.pop();
+        }
+        return null;
+      };
+      return search(0, []);
+    }
+
+    // 從多種擺放偏好取樣候選點，讓束搜尋保留「緊密堆疊」與「直立交錯」等不同路徑。
+    function findBeamPlacementCandidates(item, placements, boxDims) {
+      const candidates = [];
+      const points = getCandidatePoints(placements, boxDims);
+      const orientations = getOrientations(item.dims);
+      points.forEach(point => {
+        orientations.forEach(dims => {
+          if (isValidPlacement(point, dims, placements, boxDims)) {
+            candidates.push(makePlacementCandidate(item, point, dims, placements));
+          }
+        });
+      });
+      if (candidates.length <= 16) return candidates;
+
+      const candidateKey = candidate => [
+        candidate.x.toFixed(5), candidate.y.toFixed(5), candidate.z.toFixed(5),
+        ...candidate.dims.map(value => value.toFixed(5))
+      ].join('|');
+      const selected = new Map();
+      const addTop = (compare, count) => {
+        candidates.slice().sort(compare).slice(0, count).forEach(candidate => {
+          selected.set(candidateKey(candidate), candidate);
+        });
+      };
+      const compareTall = (preferNarrowFirst) => (a, b) => {
+        const compareNumber = (left, right) =>
+          Math.abs(left - right) < PACKING_EPSILON ? 0 : (left < right ? -1 : 1);
+        return compareNumber(b.dims[2], a.dims[2]) ||
+          compareNumber(a.y, b.y) ||
+          compareNumber(a.x, b.x) ||
+          compareNumber(
+            preferNarrowFirst ? a.dims[0] : b.dims[0],
+            preferNarrowFirst ? b.dims[0] : a.dims[0]
+          ) ||
+          compareNumber(a.dims[1], b.dims[1]);
+      };
+
+      addTop((a, b) => comparePlacementCandidates(a, b, 'compact'), 5);
+      addTop((a, b) => comparePlacementCandidates(a, b, 'floor'), 5);
+      addTop((a, b) => comparePlacementCandidates(a, b, 'contact'), 5);
+      addTop(compareTall(true), 8);
+      addTop(compareTall(false), 8);
+      return [...selected.values()];
+    }
+
+    function getBeamStateKey(placements) {
+      return placements
+        .map(placement => [
+          placement.x.toFixed(5), placement.y.toFixed(5), placement.z.toFixed(5),
+          ...placement.dims.map(value => value.toFixed(5))
+        ].join('|'))
+        .sort()
+        .join(';');
+    }
+
+    function appendBeamState(state, candidate) {
+      const maxX = Math.max(state.maxX, candidate.x + candidate.dims[0]);
+      const maxY = Math.max(state.maxY, candidate.y + candidate.dims[1]);
+      const maxZ = Math.max(state.maxZ, candidate.z + candidate.dims[2]);
+      const placements = [...state.placements, candidate];
+      return {
+        placements,
+        maxX,
+        maxY,
+        maxZ,
+        footprint: maxX * maxY,
+        boundingVolume: maxX * maxY * maxZ,
+        contact: state.contact + candidate.contact,
+        key: getBeamStateKey(placements)
+      };
+    }
+
+    function selectBeamStates(states, width) {
+      const comparators = [
+        (a, b) => a.boundingVolume - b.boundingVolume || b.contact - a.contact,
+        (a, b) => a.footprint - b.footprint || a.maxZ - b.maxZ,
+        (a, b) => a.maxZ - b.maxZ || a.footprint - b.footprint,
+        (a, b) => b.maxZ - a.maxZ || a.footprint - b.footprint,
+        (a, b) => a.maxX - b.maxX || a.maxY - b.maxY || a.maxZ - b.maxZ
+      ];
+      const selected = new Map();
+      const perStrategy = Math.max(1, Math.floor(width / comparators.length));
+      comparators.forEach(compare => {
+        states.slice().sort(compare).slice(0, perStrategy).forEach(state => {
+          selected.set(state.key, state);
+        });
+      });
+
+      if (selected.size < width) {
+        states.slice().sort(comparators[0]).forEach(state => {
+          if (selected.size < width) selected.set(state.key, state);
+        });
+      }
+      return [...selected.values()].slice(0, width);
+    }
+
+    // 受限束搜尋：在大量商品時仍維持固定上限，但能避開單一路徑貪婪法的誤判。
+    function tryBeamSearchSingleBox(items, boxDims, width = PACKING_BEAM_WIDTH) {
+      const ordered = sortPackingItems(items, 'volume');
+      let states = [{
+        placements: [], maxX: 0, maxY: 0, maxZ: 0,
+        footprint: 0, boundingVolume: 0, contact: 0, key: ''
+      }];
+
+      for (const item of ordered) {
+        const nextByKey = new Map();
+        states.forEach(state => {
+          findBeamPlacementCandidates(item, state.placements, boxDims).forEach(candidate => {
+            const nextState = appendBeamState(state, candidate);
+            if (!nextByKey.has(nextState.key)) nextByKey.set(nextState.key, nextState);
+          });
+        });
+        if (nextByKey.size === 0) return null;
+        states = selectBeamStates([...nextByKey.values()], width);
+      }
+      return states[0]?.placements || null;
+    }
+
+    function tryPackSingleBox(items, boxDims) {
+      // 體積與單品尺寸是必要條件；不符合時直接略過，避免對明顯不可能的紙箱進行回溯。
+      const totalItemVolume = items.reduce((total, item) => total + dimsVolume(item.dims), 0);
+      if (totalItemVolume > dimsVolume(boxDims) + PACKING_EPSILON ||
+          !items.every(item => dimsFitInBox(item.dims, boxDims))) {
+        return null;
+      }
+      const orderTypes = ['volume', 'longest', 'footprint'];
+      const modes = ['compact', 'floor', 'contact'];
+      for (const orderType of orderTypes) {
+        for (const mode of modes) {
+          const placements = tryGreedySingleBox(items, boxDims, orderType, mode);
+          if (placements) return placements;
+        }
+      }
+      // 小型訂單先以有限回溯補足一般貪婪法可能漏掉的排列。
+      if (items.length <= PACKING_BACKTRACK_MAX_UNITS) {
+        for (const orderType of orderTypes) {
+          const placements = trySearchSingleBox(items, boxDims, orderType);
+          if (placements) return placements;
+        }
+      }
+      // 13～24 件的中小型訂單，保留多條排列路徑，避免因單一貪婪選擇而誤判需多箱。
+      if (items.length <= PACKING_BEAM_MAX_UNITS) {
+        const placements = tryBeamSearchSingleBox(items, boxDims);
+        if (placements) return placements;
+      }
+      return null;
+    }
+
+    function tryPackMultipleBoxes(items, boxDims) {
+      if (!items.every(item => dimsFitInBox(item.dims, boxDims))) return null;
+      const orderTypes = ['volume', 'longest', 'footprint'];
+      const modes = ['compact', 'floor'];
+      let bestPlan = null;
+
+      for (const orderType of orderTypes) {
+        for (const mode of modes) {
+          for (const policy of ['first', 'best']) {
+            const bins = [];
+            let failed = false;
+            for (const item of sortPackingItems(items, orderType)) {
+              const choices = [];
+              bins.forEach((bin, idx) => {
+                const candidate = findPlacementCandidates(item, bin.placements, boxDims, mode)[0];
+                if (candidate) choices.push({ idx, candidate });
+              });
+
+              if (choices.length > 0) {
+                let chosen;
+                if (policy === 'first') {
+                  chosen = choices[0];
+                } else {
+                  chosen = choices.sort((a, b) => {
+                    const av = a.candidate.maxX * a.candidate.maxY * a.candidate.maxZ;
+                    const bv = b.candidate.maxX * b.candidate.maxY * b.candidate.maxZ;
+                    return av - bv || comparePlacementCandidates(a.candidate, b.candidate, mode);
+                  })[0];
+                }
+                bins[chosen.idx].placements.push(chosen.candidate);
+              } else {
+                const first = findPlacementCandidates(item, [], boxDims, mode)[0];
+                if (!first) {
+                  failed = true;
+                  break;
+                }
+                bins.push({ placements: [first] });
+              }
+            }
+            if (!failed && (!bestPlan || bins.length < bestPlan.length)) {
+              bestPlan = bins;
+            }
+          }
+        }
+      }
+      return bestPlan;
+    }
+
+    function getCartonVolume(carton) {
+      return dimsVolume(carton.inner);
+    }
+
+    function chooseCartonPlan(items, shippingKey) {
+      if (items.length > PACKING_MAX_UNITS) {
+        return { status: 'manual', reason: `商品總件數 ${items.length} 超過 ${PACKING_MAX_UNITS} 件，請拆單或人工覆核` };
+      }
+      const cartons = CARTON_CATALOG
+        .filter(carton => carton.shipping.includes(shippingKey))
+        .sort((a, b) => getCartonVolume(a) - getCartonVolume(b) || a.no - b.no);
+
+      const usableCartons = cartons.filter(carton =>
+        items.every(item => dimsFitInBox(item.dims, carton.inner))
+      );
+      if (usableCartons.length === 0) {
+        return { status: 'oversize', reason: '至少一項商品無法放入此配送方式可用的最大紙箱' };
+      }
+
+      // 優先尋找能一次裝完的最小紙箱。
+      for (const carton of usableCartons) {
+        const placements = tryPackSingleBox(items, carton.inner);
+        if (placements) {
+          return { status: 'ok', carton, count: 1, bins: [{ placements }] };
+        }
+      }
+
+      // 單箱皆不成立時，固定箱數後由最小紙箱逐一測試：
+      // 2 箱（小→大）→ 3 箱（小→大）……，確保「最少箱數」優先、同箱數取最小紙箱。
+      const multiPlans = new Map();
+      for (let targetBoxCount = 2; targetBoxCount <= items.length; targetBoxCount++) {
+        for (const carton of usableCartons) {
+          if (!multiPlans.has(carton.no)) {
+            multiPlans.set(carton.no, tryPackMultipleBoxes(items, carton.inner));
+          }
+          const bins = multiPlans.get(carton.no);
+          if (bins && bins.length <= targetBoxCount) {
+            return { status: 'ok', carton, count: bins.length, bins };
+          }
+        }
+      }
+      return { status: 'manual', reason: '3D 裝箱未找到可行配置，請人工覆核' };
+    }
+
+    // 單箱優先：由小到大尋找可放入所有「實際尺寸」商品的紙箱。
+    function findSmallestSingleCarton(items, shippingKey) {
+      if (!items.length || items.length > PACKING_MAX_UNITS) return null;
+      const cartons = CARTON_CATALOG
+        .filter(carton => carton.shipping.includes(shippingKey))
+        .sort((a, b) => getCartonVolume(a) - getCartonVolume(b) || a.no - b.no);
+
+      for (const carton of cartons) {
+        if (!items.every(item => dimsFitInBox(item.dims, carton.inner))) continue;
+        const placements = tryPackSingleBox(items, carton.inner);
+        if (placements) return { carton, placements };
+      }
+      return null;
+    }
+
+    // 容量規則為實務確認過的「指定商品可裝入 6 號箱」資料。
+    // 以該商品使用的容量比例保留空間，再將其他商品以實際尺寸進行 3D 裝箱。
+    function buildCapacityAwareSixPlan(capacityGroups, regularItems, shippingKey) {
+      if (shippingKey !== 'home' || capacityGroups.size === 0) return null;
+      const carton = CARTON_CATALOG.find(item => item.no === 6 && item.shipping.includes('home'));
+      if (!carton) return null;
+
+      const cartonVolume = getCartonVolume(carton);
+      const bins = [];
+      const capacityDetails = [];
+
+      capacityGroups.forEach(({ rule, entries }) => {
+        let remainingQty = entries.reduce((total, entry) => total + entry.qty, 0);
+        let ruleBoxCount = 0;
+        while (remainingQty > 0) {
+          const usedQty = Math.min(remainingQty, rule.capacity);
+          bins.push({
+            rule,
+            usedQty,
+            residualVolume: cartonVolume * (1 - usedQty / rule.capacity),
+            usedRegularVolume: 0,
+            regularItems: []
+          });
+          remainingQty -= usedQty;
+          ruleBoxCount++;
+        }
+        capacityDetails.push(`${rule.label} ${entries.reduce((total, entry) => total + entry.qty, 0)} 組（每箱 ${rule.capacity} 組）配置 6號箱 × ${ruleBoxCount}`);
+      });
+
+      const unassignedItems = [];
+      sortPackingItems(regularItems, 'volume').forEach(item => {
+        const itemVolume = dimsVolume(item.dims);
+        const candidates = [];
+        bins.forEach((bin, index) => {
+          if (bin.usedRegularVolume + itemVolume > bin.residualVolume + PACKING_EPSILON) return;
+          const testItems = [...bin.regularItems, item];
+          if (!tryPackSingleBox(testItems, carton.inner)) return;
+          candidates.push({ index, remainingVolume: bin.residualVolume - bin.usedRegularVolume - itemVolume });
+        });
+
+        if (candidates.length === 0) {
+          unassignedItems.push(item);
+          return;
+        }
+        candidates.sort((a, b) => a.remainingVolume - b.remainingVolume || a.index - b.index);
+        const chosen = candidates[0];
+        bins[chosen.index].regularItems.push(item);
+        bins[chosen.index].usedRegularVolume += itemVolume;
+      });
+
+      let leftoverPlan = null;
+      if (unassignedItems.length > 0) {
+        leftoverPlan = chooseCartonPlan(unassignedItems, shippingKey);
+        if (leftoverPlan.status !== 'ok') {
+          return { status: 'manual', reason: `容量紙箱以外的商品無法完成 3D 裝箱：${leftoverPlan.reason}` };
+        }
+      }
+
+      const cartonCounts = new Map([[carton.no, bins.length]]);
+      if (leftoverPlan) {
+        cartonCounts.set(
+          leftoverPlan.carton.no,
+          (cartonCounts.get(leftoverPlan.carton.no) || 0) + leftoverPlan.count
+        );
+      }
+      const packedRegularItemCount = regularItems.length - unassignedItems.length;
+      const detailParts = [
+        ...capacityDetails,
+        packedRegularItemCount > 0 ? `6號箱剩餘容量 3D 裝入其他商品 ${packedRegularItemCount} 件` : '',
+        leftoverPlan ? `其餘商品 3D 裝箱：${leftoverPlan.carton.no}號箱 × ${leftoverPlan.count}` : ''
+      ].filter(Boolean);
+
+      return {
+        status: 'ok',
+        cartonCounts,
+        totalCount: [...cartonCounts.values()].reduce((total, count) => total + count, 0),
+        detailParts
+      };
+    }
+
+    function classifyShipping(row) {
+      const f = String(row[COL.F] ?? '').trim();
+      const g = String(row[COL.G] ?? '').trim();
+      const combined = `${f} ${g}`.toUpperCase();
+      if (f.includes('宅配')) return { key: 'home', label: '宅配' };
+      if (combined.includes('7-11') || combined.includes('7-ELEVEN') || combined.includes('統一')) {
+        return { key: 'cvs', label: '7-11' };
+      }
+      if (combined.includes('全家') || combined.includes('FAMILY')) {
+        return { key: 'cvs', label: '全家' };
+      }
+      if (f.includes('超商')) {
+        return { key: null, label: '超商（通路商未辨識）', reason: '超商訂單未辨識為 7-11 或全家' };
+      }
+      return { key: null, label: '配送方式未辨識', reason: '配送方式未含宅配，亦非可辨識的 7-11／全家超商' };
+    }
+
+    function summarizeSizeSources(sourceCounts) {
+      return [...sourceCounts.entries()]
+        .map(([source, qty]) => `${source} × ${qty}`)
+        .join('；');
+    }
+
+    function buildPackingResult(orderNo, rows) {
+      const shippingOptions = rows.map(classifyShipping);
+      const knownShipping = shippingOptions.filter(s => s.key);
+      const distinctKeys = [...new Set(knownShipping.map(s => s.key))];
+      const shipping = knownShipping[0] || shippingOptions[0] || { key: null, label: '配送方式未辨識', reason: '找不到配送資料' };
+
+      if (distinctKeys.length > 1 || knownShipping.length !== rows.length) {
+        return {
+          orderNo,
+          channel: shipping.label,
+          boxNo: '待確認',
+          boxCount: '',
+          status: '待確認配送方式',
+          statusClass: 'pack-status-error',
+          detail: shipping.reason || '同一 TM 訂單的配送方式不一致，無法判定可用紙箱',
+          isPending: true
+        };
+      }
+
+      const allItems = [];
+      const regularItems = [];
+      const unresolved = [];
+      const sourceCounts = new Map();
+      const manualCapacityRows = new Map();
+
+      const addPackParts = (target, entry, qtyToPack) => {
+        const packParts = entry.size.packParts || [{ dims: entry.size.dims }];
+        for (let unit = 0; unit < qtyToPack; unit++) {
+          packParts.forEach((part, partIndex) => target.push({
+            id: `${orderNo}-${entry.rowIndex}-${unit}-${partIndex}`,
+            dims: part.dims.slice(),
+            sku: entry.sku,
+            name: entry.name,
+            source: entry.size.source,
+            part: part.label || '商品'
+          }));
+        }
+      };
+
+      rows.forEach((row, rowIndex) => {
+        const qty = parsePackingQty(row[COL.Q]);
+        const sku = cleanSku(row[COL.P]);
+        const name = String(row[COL.N] ?? '').trim();
+        if (qty === 0) return;
+        if (qty === null) {
+          unresolved.push(`${name || sku || '未命名商品'}（Q 欄數量無法判定）`);
+          return;
+        }
+        const size = resolveProductSize(sku, name);
+        if (!size.dims) {
+          unresolved.push(`${name || sku || '未命名商品'}（${size.source}）`);
+          return;
+        }
+        sourceCounts.set(size.source, (sourceCounts.get(size.source) || 0) + qty);
+        const entry = { rowIndex, qty, sku, name, size };
+        addPackParts(allItems, entry, qty);
+
+        // 宅配命中容量規則的商品交給容量感知 6 號箱；其餘商品保留實際尺寸 3D 裝箱。
+        const capacityRule = shipping.key === 'home'
+          ? getManualCartonCapacityRule(sku, name, size)
+          : null;
+        if (capacityRule) {
+          if (!manualCapacityRows.has(capacityRule.id)) {
+            manualCapacityRows.set(capacityRule.id, { rule: capacityRule, entries: [] });
+          }
+          manualCapacityRows.get(capacityRule.id).entries.push(entry);
+        } else {
+          addPackParts(regularItems, entry, qty);
+        }
+      });
+
+      if (unresolved.length > 0) {
+        return {
+          orderNo,
+          channel: shipping.label,
+          boxNo: '待確認',
+          boxCount: '',
+          status: '商品尺寸待確認',
+          statusClass: 'pack-status-error',
+          detail: unresolved.join('；'),
+          isPending: true
+        };
+      }
+
+      if (allItems.length === 0) {
+        return {
+          orderNo,
+          channel: shipping.label,
+          boxNo: '待確認',
+          boxCount: '',
+          status: '無可裝箱商品',
+          statusClass: 'pack-status-warn',
+          detail: 'Q 欄沒有大於 0 的實體商品',
+          isPending: true
+        };
+      }
+
+      const makeSuccessfulResult = (cartonCounts, detailParts) => {
+        const cartonNumbers = [...cartonCounts.keys()].sort((a, b) => a - b);
+        const totalBoxCount = [...cartonCounts.values()].reduce((total, count) => total + count, 0);
+        const cartonMix = cartonNumbers.map(no => `${no}號箱 × ${cartonCounts.get(no)}`).join('＋');
+        const isMultiBox = totalBoxCount >= 2;
+        return {
+          orderNo,
+          channel: shipping.label,
+          boxNo: cartonNumbers.map(no => `${no}號箱`).join('＋'),
+          boxCount: totalBoxCount,
+          status: isMultiBox ? '需使用多箱' : '完成',
+          statusClass: isMultiBox ? 'pack-status-warn' : 'pack-status-ok',
+          detail: [...detailParts, `紙箱配置：${cartonMix}`, summarizeSizeSources(sourceCounts)].filter(Boolean).join('；'),
+          isMultiBox,
+          isPending: false
+        };
+      };
+
+      // 第一優先：完整商品直接以實際尺寸尋找最小的單箱。
+      const physicalSinglePlan = findSmallestSingleCarton(allItems, shipping.key);
+      if (physicalSinglePlan) {
+        return makeSuccessfulResult(
+          new Map([[physicalSinglePlan.carton.no, 1]]),
+          [`完整商品 3D 裝箱：${physicalSinglePlan.carton.no}號箱內尺寸 ${formatDims(physicalSinglePlan.carton.inner)}`]
+        );
+      }
+
+      // 第二優先：容量規則先保留已知商品的比例空間，再將其他商品用實際尺寸放進 6 號箱剩餘空間。
+      const capacityAwarePlan = buildCapacityAwareSixPlan(manualCapacityRows, regularItems, shipping.key);
+      if (capacityAwarePlan?.status === 'ok' && capacityAwarePlan.totalCount === 1) {
+        return makeSuccessfulResult(capacityAwarePlan.cartonCounts, capacityAwarePlan.detailParts);
+      }
+
+      // 若無法 1 箱完成，回到一般 3D 裝箱；容量方案若箱數相同則優先採用實務容量規則。
+      const physicalPlan = chooseCartonPlan(allItems, shipping.key);
+      if (capacityAwarePlan?.status === 'ok' &&
+          (physicalPlan.status !== 'ok' || capacityAwarePlan.totalCount <= physicalPlan.count)) {
+        return makeSuccessfulResult(capacityAwarePlan.cartonCounts, capacityAwarePlan.detailParts);
+      }
+      if (physicalPlan.status !== 'ok') {
+        return {
+          orderNo,
+          channel: shipping.label,
+          boxNo: physicalPlan.status === 'oversize' ? '超出可用紙箱' : '待確認',
+          boxCount: '',
+          status: physicalPlan.status === 'oversize' ? '商品超尺寸' : '人工覆核',
+          statusClass: 'pack-status-error',
+          detail: capacityAwarePlan?.reason || physicalPlan.reason,
+          isPending: true
+        };
+      }
+      return makeSuccessfulResult(
+        new Map([[physicalPlan.carton.no, physicalPlan.count]]),
+        [`完整商品 3D 裝箱：${physicalPlan.carton.no}號箱內尺寸 ${formatDims(physicalPlan.carton.inner)} × ${physicalPlan.count}`]
+      );
+    }
+
+    function calculatePackingResults(rows) {
+      const orderRows = new Map();
+      rows.forEach(row => {
+        const orderNo = String(row[COL.B] ?? '').trim();
+        if (!isTmOrderNo(orderNo)) return;
+        if (!orderRows.has(orderNo)) orderRows.set(orderNo, []);
+        orderRows.get(orderNo).push(row);
+      });
+
+      const results = [];
+      const byOrder = new Map();
+      orderRows.forEach((orderItems, orderNo) => {
+        const result = buildPackingResult(orderNo, orderItems);
+        results.push(result);
+        byOrder.set(orderNo, result);
+      });
+      return { results, byOrder };
     }
 
     // 將數值按比例分攤至各分拆行，並確保加總精準等於原值
@@ -1060,7 +2042,7 @@
         if (ap === '活動贈品') giftRows++;
       }
 
-      // 依不重複 TM 主單統計 宅配 / 7-11 / 全家 / 國家/地區配送 數量（已排除已取消與數位發送）
+      // 依不重複 TM 主單統計 宅配 / 7-11 / 全家 數量（已排除已取消與數位發送）
       const shipStats = calcShippingStats(rawOrderRows, 1);
 
       const availStock = inventoryList.reduce((acc, it) => acc + (parseInt(it.stock, 10) || 0), 0);
@@ -1080,16 +2062,16 @@
           <td class="text-right"><span class="text-blue">${shipStats.homeCount}</span> 筆</td>
         </tr>
         <tr class="highlight-row">
+          <td> └ 國家/地區配送 數量（F 欄為國家/地區配送）</td>
+          <td class="text-right"><span class="text-blue">${shipStats.countryRegionCount}</span> 筆</td>
+        </tr>
+        <tr class="highlight-row">
           <td> └ 7-11 數量（F 含超商 / G 為 7-11）</td>
           <td class="text-right"><span class="text-green">${shipStats.cvs711Count}</span> 筆</td>
         </tr>
         <tr class="highlight-row">
           <td> └ 全家 數量（F 含超商 / G 為全家）</td>
           <td class="text-right"><span class="text-green">${shipStats.cvsFamilyCount}</span> 筆</td>
-        </tr>
-        <tr class="highlight-row">
-          <td> └ 國家/地區配送 數量（F 欄含國家/地區配送）</td>
-          <td class="text-right"><span class="text-amber">${shipStats.regionCount}</span> 筆</td>
         </tr>
         ${shipStats.cvsOtherCount > 0 ? `
         <tr class="highlight-row">
@@ -1428,7 +2410,16 @@
       const finalShipStats = calcShippingStats(step3Rows, 0);
 
       log(`[程序三] 活動贈品合併完成：共合併 ${giftLogs.length} 組重複贈品，刪除 ${giftRemovedCount} 筆重複列。`);
-      log(`[完成] 最終輸出報表共 ${step3Rows.length} 筆明細列，不重複主單編號 TM 共 ${finalTmSet.size} 筆（宅配 ${finalShipStats.homeCount}｜7-11 ${finalShipStats.cvs711Count}｜全家 ${finalShipStats.cvsFamilyCount}｜國家/地區配送 ${finalShipStats.regionCount}${finalShipStats.cvsOtherCount > 0 ? '｜其他超商 ' + finalShipStats.cvsOtherCount : ''}）。`);
+      log(`[完成] 最終輸出報表共 ${step3Rows.length} 筆明細列，不重複主單編號 TM 共 ${finalTmSet.size} 筆（宅配 ${finalShipStats.homeCount}｜國家/地區配送 ${finalShipStats.countryRegionCount}｜7-11 ${finalShipStats.cvs711Count}｜全家 ${finalShipStats.cvsFamilyCount}${finalShipStats.cvsOtherCount > 0 ? '｜其他超商 ' + finalShipStats.cvsOtherCount : ''}）。`);
+
+      // 程序四：以 B 欄 TM 主單為單位，依 Q 欄商品數量進行尺寸判定與 3D 裝箱。
+      const packingCalculation = calculatePackingResults(step3Rows);
+      const multiBoxResults = packingCalculation.results.filter(item => item.isMultiBox);
+      const pendingPackingResults = packingCalculation.results.filter(item => item.isPending);
+      log(`[程序四] 紙箱判定完成：已分析 ${packingCalculation.results.length} 筆 TM 訂單；需多箱 ${multiBoxResults.length} 筆；待確認 ${pendingPackingResults.length} 筆。`);
+      multiBoxResults.forEach(item => {
+        log(`[紙箱提醒] ${item.orderNo}：${item.boxNo} × ${item.boxCount} 箱。`);
+      });
 
       processedOrderRows = [headerRow, ...step3Rows];
       renderResults({
@@ -1444,6 +2435,9 @@
         finalCount: step3Rows.length,
         finalTmCount: finalTmSet.size,
         finalShipStats,
+        packingResults: packingCalculation.results,
+        multiBoxResults,
+        pendingPackingResults,
         geishaLogs,
         expiryLogs,
         giftLogs,
@@ -1490,7 +2484,12 @@
         <div class="stat-box" style="background:#eff6ff; border-color:#bfdbfe;">
           <div class="stat-label">整理完後 主單編號 TM</div>
           <div class="stat-value text-blue">${res.finalTmCount}</div>
-          <div class="stat-sub">宅配 ${res.finalShipStats.homeCount}｜7-11 ${res.finalShipStats.cvs711Count}｜全家 ${res.finalShipStats.cvsFamilyCount}｜國家/地區配送 ${res.finalShipStats.regionCount}${res.finalShipStats.cvsOtherCount > 0 ? '｜其他超商 ' + res.finalShipStats.cvsOtherCount : ''}</div>
+          <div class="stat-sub">宅配 ${res.finalShipStats.homeCount}｜國家/地區配送 ${res.finalShipStats.countryRegionCount}｜7-11 ${res.finalShipStats.cvs711Count}｜全家 ${res.finalShipStats.cvsFamilyCount}${res.finalShipStats.cvsOtherCount > 0 ? '｜其他超商 ' + res.finalShipStats.cvsOtherCount : ''}</div>
+        </div>
+        <div class="stat-box" style="background:#fff7ed; border-color:#fed7aa;">
+          <div class="stat-label">紙箱判定</div>
+          <div class="stat-value" style="color:#b45309;">${res.packingResults.length - res.pendingPackingResults.length}</div>
+          <div class="stat-sub">需多箱 ${res.multiBoxResults.length} 筆｜待確認 ${res.pendingPackingResults.length} 筆</div>
         </div>
         <div class="stat-box" style="background:#ecfdf5; border-color:#a7f3d0;">
           <div class="stat-label">最終匯出明細筆數</div>
@@ -1547,6 +2546,29 @@
             <td class="text-right">${g.origCount}</td>
             <td class="text-right"><strong>${g.mergedQ}</strong></td>
             <td class="text-right text-red">-${g.removed}</td>
+          </tr>
+        `).join('');
+      }
+
+      const packingAlert = document.getElementById('packingAlert');
+      if (res.multiBoxResults.length > 0) {
+        packingAlert.innerHTML = `<div class="pack-alert">需使用 2 箱以上：${res.multiBoxResults.map(item => `${escapeHtml(item.orderNo)}（${escapeHtml(item.boxNo)} × ${escapeHtml(item.boxCount)}）`).join('、')}</div>`;
+      } else {
+        packingAlert.innerHTML = '';
+      }
+
+      const packingBody = document.getElementById('packingLogBody');
+      if (res.packingResults.length === 0) {
+        packingBody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#6b7280;">本次無可判定的 TM 訂單</td></tr>';
+      } else {
+        packingBody.innerHTML = res.packingResults.map(item => `
+          <tr>
+            <td><code>${escapeHtml(item.orderNo)}</code></td>
+            <td>${escapeHtml(item.channel)}</td>
+            <td><strong>${escapeHtml(item.boxNo)}</strong></td>
+            <td class="text-right">${escapeHtml(item.boxCount === '' ? '—' : item.boxCount)}</td>
+            <td><span class="${item.statusClass}">${escapeHtml(item.status)}</span></td>
+            <td>${escapeHtml(item.detail)}</td>
           </tr>
         `).join('');
       }
