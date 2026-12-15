@@ -336,6 +336,7 @@
     .text-red { color: var(--red); font-weight: 700; }
     .text-green { color: var(--green); font-weight: 700; }
     .text-blue { color: var(--blue); font-weight: 700; }
+    .text-amber { color: var(--accent); font-weight: 700; }
     .highlight-row td { background: #eff6ff; font-weight: 700; }
     .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
   </style>
@@ -537,6 +538,7 @@
       A: 0,   // 購物車編號
       B: 1,   // 主單編號
       F: 5,   // 配送方式
+      G: 6,   // 通路商
       N: 13,  // 商品名稱
       P: 15,  // 商品料號
       Q: 16,  // 數量
@@ -608,6 +610,50 @@
     // 判斷是否為 TM 開頭之主單編號
     function isTmOrderNo(val) {
       return String(val ?? '').trim().toUpperCase().startsWith('TM');
+    }
+
+    // 排除 W 欄「已取消」與 F 欄「數位發送」後，依不重複 B 欄 TM 主單編號統計 宅配 / 7-11 / 全家 / 國家/地區配送 數量
+    function calcShippingStats(rows, startIndex = 0) {
+      const homeSet = new Set();
+      const cvs711Set = new Set();
+      const cvsFamilySet = new Set();
+      const regionSet = new Set();
+      const cvsOtherSet = new Set();
+
+      for (let i = startIndex; i < rows.length; i++) {
+        const r = rows[i];
+        const w = String(r[COL.W] ?? '').trim();
+        const f = String(r[COL.F] ?? '').trim();
+
+        if (w === '已取消' || f === '數位發送') continue;
+
+        const mainOrderB = String(r[COL.B] ?? '').trim();
+        if (!isTmOrderNo(mainOrderB)) continue;
+
+        if (f.includes('國家/地區配送') || f.includes('國家/地區')) {
+          regionSet.add(mainOrderB);
+        } else if (f.includes('宅配')) {
+          homeSet.add(mainOrderB);
+        } else if (f.includes('超商')) {
+          const g = String(r[COL.G] ?? '').trim();
+          const gUpper = g.toUpperCase();
+          if (gUpper.includes('7-11') || gUpper.includes('7-ELEVEN') || g.includes('統一')) {
+            cvs711Set.add(mainOrderB);
+          } else if (g.includes('全家') || gUpper.includes('FAMILY')) {
+            cvsFamilySet.add(mainOrderB);
+          } else {
+            cvsOtherSet.add(mainOrderB);
+          }
+        }
+      }
+
+      return {
+        homeCount: homeSet.size,
+        cvs711Count: cvs711Set.size,
+        cvsFamilyCount: cvsFamilySet.size,
+        regionCount: regionSet.size,
+        cvsOtherCount: cvsOtherSet.size
+      };
     }
 
     // 完整 RFC-4180 CSV 解析器
@@ -1014,6 +1060,9 @@
         if (ap === '活動贈品') giftRows++;
       }
 
+      // 依不重複 TM 主單統計 宅配 / 7-11 / 全家 / 國家/地區配送 數量（已排除已取消與數位發送）
+      const shipStats = calcShippingStats(rawOrderRows, 1);
+
       const availStock = inventoryList.reduce((acc, it) => acc + (parseInt(it.stock, 10) || 0), 0);
       const stockStatus = availStock >= geishaQtyNeeded
         ? `<span class="text-green">充足（現有 ${availStock} / 需求 ${geishaQtyNeeded}）</span>`
@@ -1026,6 +1075,27 @@
           <td>整理完後 主單編號 TM 筆數（不重複）</td>
           <td class="text-right"><span class="text-blue">${validTmSet.size}</span> 筆 <span style="font-weight:400; color:#6b7280; font-size:12px;">（原檔 ${origTmSet.size} 筆）</span></td>
         </tr>
+        <tr class="highlight-row">
+          <td> └ 宅配 數量（F 欄含宅配）</td>
+          <td class="text-right"><span class="text-blue">${shipStats.homeCount}</span> 筆</td>
+        </tr>
+        <tr class="highlight-row">
+          <td> └ 7-11 數量（F 含超商 / G 為 7-11）</td>
+          <td class="text-right"><span class="text-green">${shipStats.cvs711Count}</span> 筆</td>
+        </tr>
+        <tr class="highlight-row">
+          <td> └ 全家 數量（F 含超商 / G 為全家）</td>
+          <td class="text-right"><span class="text-green">${shipStats.cvsFamilyCount}</span> 筆</td>
+        </tr>
+        <tr class="highlight-row">
+          <td> └ 國家/地區配送 數量（F 欄含國家/地區配送）</td>
+          <td class="text-right"><span class="text-amber">${shipStats.regionCount}</span> 筆</td>
+        </tr>
+        ${shipStats.cvsOtherCount > 0 ? `
+        <tr class="highlight-row">
+          <td> └ 其他超商 數量（F 含超商 / G 為其他）</td>
+          <td class="text-right"><span>${shipStats.cvsOtherCount}</span> 筆</td>
+        </tr>` : ''}
         <tr><td>有效明細中含「效期」商品列數</td><td class="text-right">${expiryRows} 筆</td></tr>
         <tr><td>有效「藝伎藏寶盒」列數（數量 &gt; 1 / 數量 = 1）</td><td class="text-right">${geishaRowsGt1} 筆 / ${geishaRowsEq1} 筆</td></tr>
         <tr><td>藝伎藏寶盒庫存比對</td><td class="text-right">${stockStatus}</td></tr>
@@ -1349,15 +1419,16 @@
         }
       }
 
-      // 統計最終整理完後之不重複主單編號 TM 筆數
+      // 統計最終整理完後之不重複主單編號 TM 筆數與配送通路數量
       const finalTmSet = new Set();
       for (let i = 0; i < step3Rows.length; i++) {
         const bVal = String(step3Rows[i][COL.B] ?? '').trim();
         if (isTmOrderNo(bVal)) finalTmSet.add(bVal);
       }
+      const finalShipStats = calcShippingStats(step3Rows, 0);
 
       log(`[程序三] 活動贈品合併完成：共合併 ${giftLogs.length} 組重複贈品，刪除 ${giftRemovedCount} 筆重複列。`);
-      log(`[完成] 最終輸出報表共 ${step3Rows.length} 筆明細列，不重複主單編號 TM 共 ${finalTmSet.size} 筆。`);
+      log(`[完成] 最終輸出報表共 ${step3Rows.length} 筆明細列，不重複主單編號 TM 共 ${finalTmSet.size} 筆（宅配 ${finalShipStats.homeCount}｜7-11 ${finalShipStats.cvs711Count}｜全家 ${finalShipStats.cvsFamilyCount}｜國家/地區配送 ${finalShipStats.regionCount}${finalShipStats.cvsOtherCount > 0 ? '｜其他超商 ' + finalShipStats.cvsOtherCount : ''}）。`);
 
       processedOrderRows = [headerRow, ...step3Rows];
       renderResults({
@@ -1372,6 +1443,7 @@
         giftRemovedCount,
         finalCount: step3Rows.length,
         finalTmCount: finalTmSet.size,
+        finalShipStats,
         geishaLogs,
         expiryLogs,
         giftLogs,
@@ -1418,7 +1490,7 @@
         <div class="stat-box" style="background:#eff6ff; border-color:#bfdbfe;">
           <div class="stat-label">整理完後 主單編號 TM</div>
           <div class="stat-value text-blue">${res.finalTmCount}</div>
-          <div class="stat-sub">不重複 TM 主單筆數</div>
+          <div class="stat-sub">宅配 ${res.finalShipStats.homeCount}｜7-11 ${res.finalShipStats.cvs711Count}｜全家 ${res.finalShipStats.cvsFamilyCount}｜國家/地區配送 ${res.finalShipStats.regionCount}${res.finalShipStats.cvsOtherCount > 0 ? '｜其他超商 ' + res.finalShipStats.cvsOtherCount : ''}</div>
         </div>
         <div class="stat-box" style="background:#ecfdf5; border-color:#a7f3d0;">
           <div class="stat-label">最終匯出明細筆數</div>
