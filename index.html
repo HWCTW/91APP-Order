@@ -702,7 +702,7 @@
       { sku: '6080200015', dims: [12.5, 12.5, 13], name: '【HWC】雲朵拉咖啡壺600ML' },
       { sku: '6070200017', dims: [33, 0.5, 31], name: '品牌禮盒提袋' },
       { sku: '6070200014', dims: [29, 0.5, 30.5], name: '秘境禮盒提袋' },
-      { sku: '2060000020', dims: [27, 9.5, 35], name: '精選探險濾掛咖啡50入量販裝', aliases: ['精選探險濾掛咖啡50入量販袋'] },
+      { sku: '2060000020', dims: [27, 9.5, 35], foldedDims: [27, 9.5, 25], name: '精選探險濾掛咖啡50入量販裝', aliases: ['精選探險濾掛咖啡50入量販袋'] },
       { sku: '1040400001', dims: [11, 1, 11], name: '藝伎10週年紀念紙盒' },
       { sku: '1040400001', dims: [6, 1.5, 6.5], name: '黑沃10週年光影禮箱', aliases: ['黑沃10週年光影燈箱'] },
       { sku: '2040000134', dims: [12, 10.5, 11.5], name: '黑沃十週年藝伎藏寶盒' },
@@ -725,7 +725,7 @@
     // 已由實務裝箱確認的容量規則：宅配每滿指定數量，直接保留 1 個 6 號箱。
     const SEASONAL_GIFT_CAPACITY_RULE = {
       id: 'seasonal-gift-12',
-      label: '新年／春節／中秋禮盒',
+      label: '新年／新春／春節／中秋禮盒',
       cartonNo: 6,
       capacity: 12
     };
@@ -974,6 +974,15 @@
       return a.length === b.length && a.every((v, idx) => Math.abs(v - b[idx]) < PACKING_EPSILON);
     }
 
+    // dims 保留商品原始尺寸；packingDims 為放入紙箱前可折疊後的實際 3D 裝箱尺寸。
+    function createSizeResult(dims, source, packingDims = dims) {
+      return {
+        dims: dims.slice(),
+        packingDims: packingDims.slice(),
+        source
+      };
+    }
+
     function catalogNameMatches(entry, normalizedName) {
       if (!normalizedName) return false;
       const labels = [entry.name, ...(entry.aliases || [])];
@@ -999,9 +1008,9 @@
       const name = String(rawName ?? '').trim();
       const normalizedName = normalizeProductName(name);
 
-      // 新年／春節／中秋禮盒為「禮盒 + 紙袋」的組合；每購買 1 盒都各自加入一次裝箱。
+      // 新年／新春／春節／中秋禮盒為「禮盒 + 紙袋」的組合；每購買 1 盒都各自加入一次裝箱。
       // 此為包材規則，優先於商品料號尺寸表。
-      if (/(?:新年|春節|中秋)/.test(name) && name.includes('禮盒')) {
+      if (/(?:新年|新春|春節|中秋)/.test(name) && name.includes('禮盒')) {
         return {
           dims: [27.5, 27.5, 7],
           packParts: [
@@ -1009,19 +1018,19 @@
             { dims: [32, 29.5, 0.5], label: '紙袋' }
           ],
           seasonalGiftBundle: true,
-          source: '關鍵字 新年／春節／中秋禮盒（含紙袋）'
+          source: '關鍵字 新年／新春／春節／中秋禮盒（含紙袋）'
         };
       }
 
       // 使用者已確認的特定咖啡豆品名／重量：優先於一般咖啡豆預設規則。
       if (normalizedName.includes('哥倫比亞黑沃精選低咖啡因') && normalizedName.includes('磅')) {
-        return { dims: [12.5, 6, 20], source: '指定品名 哥倫比亞黑沃精選低咖啡因（半磅）' };
+        return createSizeResult([12.5, 6, 20], '指定品名 哥倫比亞黑沃精選低咖啡因（半磅）', [12.5, 6, 14]);
       }
       if (/224\s*[gＧ]/i.test(name)) {
-        return { dims: [12.5, 6, 20], source: '關鍵字 224g（半磅）' };
+        return createSizeResult([12.5, 6, 20], '關鍵字 224g（半磅）', [12.5, 6, 14]);
       }
       if (/454\s*[gＧ]/i.test(name)) {
-        return { dims: [13.5, 7.5, 2.5], source: '關鍵字 454g（一磅）' };
+        return createSizeResult([13.5, 7.5, 25], '關鍵字 454g（一磅）', [13.5, 7.5, 19]);
       }
 
       const skuMatches = sku
@@ -1031,12 +1040,12 @@
 
       // 正常情況下，料號是最高優先。來源圖中的重複料號則以商品名稱消除歧義。
       if (skuMatches.length === 1) {
-        return { dims: skuMatches[0].dims.slice(), source: `料號 ${sku}` };
+        return createSizeResult(skuMatches[0].dims, `料號 ${sku}`, skuMatches[0].foldedDims || skuMatches[0].dims);
       }
       if (skuMatches.length > 1) {
         const byName = skuMatches.filter(item => catalogNameMatches(item, normalizedName));
         if (byName.length === 1 || (byName.length > 1 && byName.every(item => sameDims(item.dims, byName[0].dims)))) {
-          return { dims: byName[0].dims.slice(), source: `料號＋商品名稱 ${sku}` };
+          return createSizeResult(byName[0].dims, `料號＋商品名稱 ${sku}`, byName[0].foldedDims || byName[0].dims);
         }
         // 仍讓下方的明確名稱關鍵字規則（例如藝伎風味杯墊）有機會處理，避免因來源表重複料號而漏判。
         ambiguousSkuMessage = `料號 ${sku} 在尺寸表有不同尺寸，商品名稱無法辨識`;
@@ -1052,7 +1061,7 @@
         });
       if (nameMatches.length > 0) {
         const selected = nameMatches[0];
-        return { dims: selected.dims.slice(), source: `商品名稱 ${selected.name}` };
+        return createSizeResult(selected.dims, `商品名稱 ${selected.name}`, selected.foldedDims || selected.dims);
       }
 
       // 使用者指定的名稱關鍵字規則。較具體的規則必須先於單一濾掛 / 10g 規則。
@@ -1063,16 +1072,16 @@
         return { dims: [32, 30, 12], source: '關鍵字 新年' };
       }
       if (/(?:1\s*\/\s*2\s*磅|半\s*磅)/i.test(name)) {
-        return { dims: [12.5, 6, 20], source: '關鍵字 1/2磅／半磅' };
+        return createSizeResult([12.5, 6, 20], '關鍵字 1/2磅／半磅', [12.5, 6, 14]);
       }
       if (/(?:一\s*磅|1\s*磅)/i.test(name)) {
-        return { dims: [13.5, 7.5, 2.5], source: '關鍵字 一磅／1磅' };
+        return createSizeResult([13.5, 7.5, 25], '關鍵字 一磅／1磅', [13.5, 7.5, 19]);
       }
       if (/100\s*[gＧ]/i.test(name)) {
-        return { dims: [16, 5, 14], source: '關鍵字 100g' };
+        return createSizeResult([16, 5, 14], '關鍵字 100g', [16, 5, 9]);
       }
       if (name.includes('咖啡豆')) {
-        return { dims: [13.5, 7.5, 2.5], source: '關鍵字 咖啡豆（預設一磅）' };
+        return createSizeResult([13.5, 7.5, 25], '關鍵字 咖啡豆（預設一磅）', [13.5, 7.5, 19]);
       }
       if (/(?:10|十)\s*入(?:\s*\/\s*盒)?/i.test(name)) {
         return { dims: [12, 10.5, 11.5], source: '關鍵字 10入／10入盒' };
@@ -1089,6 +1098,25 @@
       }
 
       return { dims: null, source: ambiguousSkuMessage || '商品料號與商品名稱皆未命中尺寸規則' };
+    }
+
+    function hasTwoOrMoreNamedPacks(normalizedName) {
+      const numericPackCounts = normalizedName.matchAll(/(\d+)(?:包|入|盒)/g);
+      for (const match of numericPackCounts) {
+        if (Number(match[1]) >= 2) return true;
+      }
+      return /[二三四五六七八九十兩两](?:包|入|盒)/.test(normalizedName) ||
+        /(?:x|×)(?:[2-9]\d*)/i.test(normalizedName);
+    }
+
+    // 新年／新春／春節／中秋禮盒 12 盒的加贈單包規則，只接受單包、單入或未包裝成多入的 10g 濾掛。
+    function isSeasonalGiftBonusSingleDrip(name, size) {
+      const normalizedName = normalizeProductName(name);
+      const explicitSingle = /(?:浸泡包單入|濾掛單入|濾掛包單入|單包濾掛|單入濾掛)/.test(normalizedName);
+      const resolvedAsSingle = size?.source === '關鍵字 浸泡包／濾掛包單入' ||
+        size?.source === '關鍵字 10g／單包濾掛';
+      const has10g = /10\s*[gＧ]/i.test(name);
+      return (explicitSingle || resolvedAsSingle || has10g) && !hasTwoOrMoreNamedPacks(normalizedName);
     }
 
     function parsePackingQty(rawQty) {
@@ -1699,13 +1727,16 @@
       const unresolved = [];
       const sourceCounts = new Map();
       const manualCapacityRows = new Map();
+      let seasonalGiftQty = 0;
+      let seasonalGiftBonusSingleDripQty = 0;
+      let hasOtherSeasonalGiftOrderItems = false;
 
       const addPackParts = (target, entry, qtyToPack) => {
-        const packParts = entry.size.packParts || [{ dims: entry.size.dims }];
+        const packParts = entry.size.packParts || [{ dims: entry.size.packingDims || entry.size.dims }];
         for (let unit = 0; unit < qtyToPack; unit++) {
           packParts.forEach((part, partIndex) => target.push({
             id: `${orderNo}-${entry.rowIndex}-${unit}-${partIndex}`,
-            dims: part.dims.slice(),
+            dims: (part.packingDims || part.dims).slice(),
             sku: entry.sku,
             name: entry.name,
             source: entry.size.source,
@@ -1731,6 +1762,14 @@
         sourceCounts.set(size.source, (sourceCounts.get(size.source) || 0) + qty);
         const entry = { rowIndex, qty, sku, name, size };
         addPackParts(allItems, entry, qty);
+
+        if (size.seasonalGiftBundle) {
+          seasonalGiftQty += qty;
+        } else if (isSeasonalGiftBonusSingleDrip(name, size)) {
+          seasonalGiftBonusSingleDripQty += qty;
+        } else {
+          hasOtherSeasonalGiftOrderItems = true;
+        }
 
         // 宅配命中容量規則的商品交給容量感知 6 號箱；其餘商品保留實際尺寸 3D 裝箱。
         const capacityRule = shipping.key === 'home'
@@ -1789,6 +1828,18 @@
           isPending: false
         };
       };
+
+      // 已由實務確認：季節禮盒 12 盒可與至多 20 包單包濾掛／單入／10g 一起裝入 1 個 6 號箱。
+      if (shipping.key === 'home' &&
+          seasonalGiftQty === 12 &&
+          seasonalGiftBonusSingleDripQty > 0 &&
+          seasonalGiftBonusSingleDripQty <= 20 &&
+          !hasOtherSeasonalGiftOrderItems) {
+        return makeSuccessfulResult(
+          new Map([[6, 1]]),
+          [`新年／新春／春節／中秋禮盒 12 盒＋單包濾掛／單入／10g ${seasonalGiftBonusSingleDripQty} 包：套用 6號箱實務容量規則`]
+        );
+      }
 
       // 第一優先：完整商品直接以實際尺寸尋找最小的單箱。
       const physicalSinglePlan = findSmallestSingleCarton(allItems, shipping.key);
